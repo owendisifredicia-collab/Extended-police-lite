@@ -19,22 +19,24 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.1.1, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.2.0, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
 constexpr uint32_t kDefenseWindowMs = 12000;
 constexpr float kPoliceHelpRadius = 65.0f;
 constexpr float kAttackerRadius = 100.0f;
-constexpr int kMaxInterceptors = 4;
+constexpr int kMaxInterceptors = 10;
 
 int g_attackerRef = -1;
 uint32_t g_defenseUntil = 0;
 uint32_t g_lastDefenseScan = 0;
 int g_defenders[kMaxDefenders]{};
 int g_defenderCount = 0;
-bool g_savedRoadblockChance = false;
+bool g_savedWantedSettings = false;
 uint16_t g_originalRoadblockChance = 0;
+uint8_t g_originalMaxCops = 0;
+uint8_t g_originalMaxCopVehicles = 0;
 uint32_t g_lastPursuitTune = 0;
 uint32_t g_lastInterceptionScan = 0;
 
@@ -155,7 +157,15 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         cfg->GetFloat("InterceptionRadius", 350.0f, "PURSUIT"), 700.0f));
     const float radiusSq = radius * radius;
     const int desired = std::max(1, std::min(
-        cfg->GetInt("InterceptionCars", 2, "PURSUIT"), kMaxInterceptors));
+        cfg->GetInt("InterceptionVehicles", 6, "PURSUIT"), kMaxInterceptors));
+    const int blockerCount = std::max(1, std::min(
+        cfg->GetInt("BlockerVehicles", 2, "PURSUIT"), desired));
+    const int cruiseSpeed = std::max(40, std::min(
+        cfg->GetInt("PoliceCruiseSpeed", 105, "PURSUIT"), 180));
+    const float speedMultiplier = std::max(1.0f, std::min(
+        cfg->GetFloat("PoliceSpeedMultiplier", 1.55f, "PURSUIT"), 2.0f));
+    const int speedScale = std::max(1000, std::min(
+        cfg->GetInt("PoliceSpeedScale", 1400, "PURSUIT"), 2000));
 
     CPed* selected[kMaxInterceptors]{};
     float selectedDist[kMaxInterceptors]{};
@@ -168,12 +178,17 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
             !cop->m_pVehicle || cop->m_pVehicle->m_pDriver != cop) continue;
 
         CVehicle* vehicle = cop->m_pVehicle;
-        if (!vehicle->bIsLawEnforcer) continue;
+        if ((!vehicle->bIsLawEnforcer && !vehicle->bCreatedAsPoliceVehicle) ||
+            (!vehicle->IsAutomobile() && !vehicle->IsBike())) continue;
         const float dist = DistanceSquared(vehicle->GetPosition(), player->m_pVehicle->GetPosition());
         if (dist > radiusSq) continue;
 
         if (IsBlockingMission(vehicle->m_autoPilot.m_nCarMission)) {
             vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
+            vehicle->m_autoPilot.m_nCruiseSpeed = static_cast<unsigned char>(cruiseSpeed);
+            vehicle->m_autoPilot.m_nSpeedScaleFactor = speedScale;
+            vehicle->m_autoPilot.m_fSpeedMult = speedMultiplier;
+            vehicle->m_autoPilot.m_pTargetCar = player->m_pVehicle;
             vehicle->bMadDriver = true;
             ++alreadyIntercepting;
             continue;
@@ -202,21 +217,31 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         // transitions into BLOCKPLAYER_CLOSE when it reaches its intercept
         // distance. This is the game's own tactical blocking behavior.
         vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
-        vehicle->m_autoPilot.m_nCarMission = MISSION_BLOCKPLAYER_FARAWAY;
+        vehicle->m_autoPilot.m_nCruiseSpeed = static_cast<unsigned char>(cruiseSpeed);
+        vehicle->m_autoPilot.m_nSpeedScaleFactor = speedScale;
+        vehicle->m_autoPilot.m_fSpeedMult = speedMultiplier;
+        vehicle->m_autoPilot.m_pTargetCar = player->m_pVehicle;
+        vehicle->m_autoPilot.m_nCarMission = vehicle->IsBike() || i >= blockerCount
+            ? MISSION_RAMPLAYER_FARAWAY : MISSION_BLOCKPLAYER_FARAWAY;
         vehicle->bMadDriver = true;
         logger->Info("Police interceptor assigned: cop=%d distance=%.1f", CPools::GetPedRef(cop),
                      std::sqrt(selectedDist[i]));
     }
 }
 
+void RestoreWantedSettings(CWanted* wanted) {
+    if (!wanted || !g_savedWantedSettings) return;
+    wanted->m_nChanceOnRoadBlock = g_originalRoadblockChance;
+    wanted->m_nMaxCopsInPursuit = g_originalMaxCops;
+    wanted->m_nMaxCopCarsInPursuit = g_originalMaxCopVehicles;
+    g_savedWantedSettings = false;
+}
+
 void ProcessPursuitTuning(uint32_t now) {
     if (!cfg->GetBool("Enabled", true, "GENERAL") ||
         !cfg->GetBool("AggressivePursuit", true, "PURSUIT")) {
         CWanted* wanted = FindPlayerWanted(0);
-        if (wanted && g_savedRoadblockChance) {
-            wanted->m_nChanceOnRoadBlock = g_originalRoadblockChance;
-            g_savedRoadblockChance = false;
-        }
+        RestoreWantedSettings(wanted);
         return;
     }
     if (static_cast<uint32_t>(now - g_lastPursuitTune) < 500) return;
@@ -227,12 +252,18 @@ void ProcessPursuitTuning(uint32_t now) {
 
     const bool inPursuit = wanted->GetWantedLevel() != WANTED_CLEAN;
     if (inPursuit) {
-        if (!g_savedRoadblockChance) {
+        if (!g_savedWantedSettings) {
             g_originalRoadblockChance = wanted->m_nChanceOnRoadBlock;
-            g_savedRoadblockChance = true;
+            g_originalMaxCops = wanted->m_nMaxCopsInPursuit;
+            g_originalMaxCopVehicles = wanted->m_nMaxCopCarsInPursuit;
+            g_savedWantedSettings = true;
         }
         wanted->m_nChanceOnRoadBlock = static_cast<uint16_t>(std::max(0, std::min(
-            cfg->GetInt("RoadblockChance", 70, "PURSUIT"), 100)));
+            cfg->GetInt("RoadblockChance", 85, "PURSUIT"), 100)));
+        wanted->m_nMaxCopsInPursuit = static_cast<uint8_t>(std::max(1, std::min(
+            cfg->GetInt("MaxCopsInPursuit", 10, "PURSUIT"), 10)));
+        wanted->m_nMaxCopCarsInPursuit = static_cast<uint8_t>(std::max(1, std::min(
+            cfg->GetInt("MaxCopVehiclesInPursuit", 8, "PURSUIT"), 10)));
 
         CPedPool* pool = CPools::ms_pPedPool;
         if (!pool || !pool->m_pObjects || !pool->m_byteMap || pool->m_nSize <= 0) return;
@@ -251,9 +282,8 @@ void ProcessPursuitTuning(uint32_t now) {
         }
 
         ProcessTacticalInterception(now, pool, player);
-    } else if (g_savedRoadblockChance) {
-        wanted->m_nChanceOnRoadBlock = g_originalRoadblockChance;
-        g_savedRoadblockChance = false;
+    } else {
+        RestoreWantedSettings(wanted);
     }
 }
 } // namespace
