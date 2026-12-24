@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 #include <mod/amlmod.h>
@@ -160,6 +161,7 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
     float selectedDist[kMaxInterceptors]{};
     for (int i = 0; i < desired; ++i) selectedDist[i] = radiusSq;
 
+    int alreadyIntercepting = 0;
     for (int i = 0; i < pool->m_nSize; ++i) {
         CPed* cop = pool->GetAt(i);
         if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
@@ -168,7 +170,14 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         CVehicle* vehicle = cop->m_pVehicle;
         if (!vehicle->bIsLawEnforcer) continue;
         const float dist = DistanceSquared(vehicle->GetPosition(), player->m_pVehicle->GetPosition());
-        if (dist > radiusSq || IsBlockingMission(vehicle->m_autoPilot.m_nCarMission)) continue;
+        if (dist > radiusSq) continue;
+
+        if (IsBlockingMission(vehicle->m_autoPilot.m_nCarMission)) {
+            vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
+            vehicle->bMadDriver = true;
+            ++alreadyIntercepting;
+            continue;
+        }
 
         for (int slot = 0; slot < desired; ++slot) {
             if (dist < selectedDist[slot]) {
@@ -183,7 +192,8 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         }
     }
 
-    for (int i = 0; i < desired; ++i) {
+    const int remainingSlots = std::max(0, desired - std::min(desired, alreadyIntercepting));
+    for (int i = 0; i < remainingSlots; ++i) {
         CPed* cop = selected[i];
         if (!cop || !cop->m_pVehicle) continue;
         CVehicle* vehicle = cop->m_pVehicle;
@@ -201,7 +211,14 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
 
 void ProcessPursuitTuning(uint32_t now) {
     if (!cfg->GetBool("Enabled", true, "GENERAL") ||
-        !cfg->GetBool("AggressivePursuit", true, "PURSUIT")) return;
+        !cfg->GetBool("AggressivePursuit", true, "PURSUIT")) {
+        CWanted* wanted = FindPlayerWanted(0);
+        if (wanted && g_savedRoadblockChance) {
+            wanted->m_nChanceOnRoadBlock = g_originalRoadblockChance;
+            g_savedRoadblockChance = false;
+        }
+        return;
+    }
     if (static_cast<uint32_t>(now - g_lastPursuitTune) < 500) return;
     g_lastPursuitTune = now;
 
