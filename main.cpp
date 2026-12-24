@@ -153,7 +153,7 @@ void ProcessFairDefense(uint32_t now) {
 
         // Arm only responding officers; force firearm combat and disable
         // the ordinary flee-when-standing behavior for the duration.
-        cop->GiveWeapon(WEAPON_M4, 600, true);
+        cop->GiveWeapon(WEAPONTYPE_M4, 600, true);
         cop->bFleeWhenStanding = false;
         cop->bDontFight = false;
         cop->bStopAndShoot = true;
