@@ -9,10 +9,14 @@ jobs:
   build-arm64:
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository and pinned submodules
+      - name: Checkout source
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      - name: Fetch AML SDK and template sources
+        run: |
+          mkdir -p third_party
+          git clone --depth 1 https://github.com/AndroidModLoader/aml-psdk.git third_party/aml-psdk
+          git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git third_party/aml-template
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -23,6 +27,12 @@ jobs:
         run: |
           sdkmanager --install "ndk;27.2.12479018"
           echo "$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_PATH"
+
+      - name: Verify required source trees
+        run: |
+          test -f third_party/aml-psdk/aml-psdk/game_sa/Events.h
+          test -f third_party/aml-template/template_of_mod/mod/logger.cpp
+          test -f third_party/aml-template/template_of_mod/mod/config.cpp
 
       - name: Build libExtendedPoliceLite.so
         run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
