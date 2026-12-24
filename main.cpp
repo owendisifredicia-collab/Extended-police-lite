@@ -13,17 +13,19 @@
 #include <aml-psdk/game_sa/entity/Vehicle.h>
 #include <aml-psdk/game_sa/entity/PedDamageResponseCalculator.h>
 #include <aml-psdk/game_sa/enum/PedEnums.h>
+#include <aml-psdk/game_sa/enum/CarMission.h>
 #include <aml-psdk/game_sa/other/Pools.h>
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.1.0, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.1.1, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
 constexpr uint32_t kDefenseWindowMs = 12000;
 constexpr float kPoliceHelpRadius = 65.0f;
 constexpr float kAttackerRadius = 100.0f;
+constexpr int kMaxInterceptors = 4;
 
 int g_attackerRef = -1;
 uint32_t g_defenseUntil = 0;
@@ -33,6 +35,7 @@ int g_defenderCount = 0;
 bool g_savedRoadblockChance = false;
 uint16_t g_originalRoadblockChance = 0;
 uint32_t g_lastPursuitTune = 0;
+uint32_t g_lastInterceptionScan = 0;
 
 float DistanceSquared(const CVector& a, const CVector& b) {
     const float dx = a.x - b.x;
@@ -80,8 +83,7 @@ void OnPedDamage(CPedDamageResponseCalculator* calculator, CPed* victim,
     if (ref < 0) return;
 
     // Only NPC damage against CJ starts/refreshes this protection window.
-    // CJ's retaliation is deliberately ignored, so police keep the original
-    // aggressor as their target instead of switching to the player.
+    // CJ's retaliation is ignored, so police retain the original aggressor.
     g_attackerRef = ref;
     g_defenseUntil = CTimer::GetTimeMS() +
         static_cast<uint32_t>(std::max(2000, std::min(
@@ -125,11 +127,75 @@ void ProcessFairDefense(uint32_t now) {
         if (DistanceSquared(cop->GetPosition(), player->GetPosition()) > playerRadiusSq) continue;
         if (DistanceSquared(cop->GetPosition(), attacker->GetPosition()) > attackerRadiusSq) continue;
 
-        // Weapon-using combat task. It targets the NPC that damaged CJ,
-        // never the player, and is assigned only once per cop per incident.
         Command<TASK_KILL_CHAR_ON_FOOT>(copRef, g_attackerRef);
         RememberDefender(copRef);
         logger->Info("Police assists player: cop=%d attacker=%d", copRef, g_attackerRef);
+    }
+}
+
+bool IsBlockingMission(eCarMission mission) {
+    return mission == MISSION_BLOCKPLAYER_FARAWAY ||
+           mission == MISSION_BLOCKPLAYER_CLOSE ||
+           mission == MISSION_BLOCKPLAYER_HANDBRAKESTOP ||
+           mission == MISSION_RAMPLAYER_FARAWAY ||
+           mission == MISSION_RAMPLAYER_CLOSE;
+}
+
+void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
+    if (!cfg->GetBool("TacticalInterception", true, "PURSUIT") ||
+        !player || !player->bInVehicle || !pool) return;
+
+    const uint32_t cooldown = static_cast<uint32_t>(std::max(
+        1500, std::min(cfg->GetInt("InterceptionCooldownMs", 4500, "PURSUIT"), 15000)));
+    if (static_cast<uint32_t>(now - g_lastInterceptionScan) < cooldown) return;
+    g_lastInterceptionScan = now;
+
+    const float radius = std::max(80.0f, std::min(
+        cfg->GetFloat("InterceptionRadius", 350.0f, "PURSUIT"), 700.0f));
+    const float radiusSq = radius * radius;
+    const int desired = std::max(1, std::min(
+        cfg->GetInt("InterceptionCars", 2, "PURSUIT"), kMaxInterceptors));
+
+    CPed* selected[kMaxInterceptors]{};
+    float selectedDist[kMaxInterceptors]{};
+    for (int i = 0; i < desired; ++i) selectedDist[i] = radiusSq;
+
+    for (int i = 0; i < pool->m_nSize; ++i) {
+        CPed* cop = pool->GetAt(i);
+        if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
+            !cop->m_bIAmDriver || !cop->m_pVehicle) continue;
+
+        CVehicle* vehicle = cop->m_pVehicle;
+        if (!vehicle->bIsLawEnforcer) continue;
+        const float dist = DistanceSquared(vehicle->GetPosition(), player->m_pVehicle->GetPosition());
+        if (dist > radiusSq || IsBlockingMission(vehicle->m_autoPilot.m_nCarMission)) continue;
+
+        for (int slot = 0; slot < desired; ++slot) {
+            if (dist < selectedDist[slot]) {
+                for (int move = desired - 1; move > slot; --move) {
+                    selected[move] = selected[move - 1];
+                    selectedDist[move] = selectedDist[move - 1];
+                }
+                selected[slot] = cop;
+                selectedDist[slot] = dist;
+                break;
+            }
+        }
+    }
+
+    for (int i = 0; i < desired; ++i) {
+        CPed* cop = selected[i];
+        if (!cop || !cop->m_pVehicle) continue;
+        CVehicle* vehicle = cop->m_pVehicle;
+
+        // Native GTA pursuit mission: the car AI navigates toward CJ and
+        // transitions into BLOCKPLAYER_CLOSE when it reaches its intercept
+        // distance. This is the game's own tactical blocking behavior.
+        vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
+        vehicle->m_autoPilot.m_nCarMission = MISSION_BLOCKPLAYER_FARAWAY;
+        vehicle->bMadDriver = true;
+        logger->Info("Police interceptor assigned: cop=%d distance=%.1f", CPools::GetPedRef(cop),
+                     std::sqrt(selectedDist[i]));
     }
 }
 
@@ -155,7 +221,7 @@ void ProcessPursuitTuning(uint32_t now) {
         if (!pool || !pool->m_pObjects || !pool->m_byteMap || pool->m_nSize <= 0) return;
 
         CPed* player = FindPlayerPed(0);
-        if (!IsAlive(player) || !player->bInVehicle) return;
+        if (!IsAlive(player) || !player->bInVehicle || !player->m_pVehicle) return;
 
         const float radius = cfg->GetFloat("PursuitRadius", 275.0f, "PURSUIT");
         const float radiusSq = radius * radius;
@@ -164,12 +230,10 @@ void ProcessPursuitTuning(uint32_t now) {
             if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
                 !cop->m_bIAmDriver || !cop->m_pVehicle) continue;
             if (DistanceSquared(cop->GetPosition(), player->GetPosition()) > radiusSq) continue;
-
-            // GTA's native "mad driver" flag makes the existing pursuit driver
-            // take more aggressive driving decisions without replacing its
-            // pursuit task or inventing a custom steering controller.
             cop->m_pVehicle->bMadDriver = true;
         }
+
+        ProcessTacticalInterception(now, pool, player);
     } else if (g_savedRoadblockChance) {
         wanted->m_nChanceOnRoadBlock = g_originalRoadblockChance;
         g_savedRoadblockChance = false;
@@ -180,7 +244,7 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.1.0 loaded");
+    logger->Info("ExtendedPoliceLite 0.1.1 loaded");
 
     Events::pedDamageResponseEvent += OnPedDamage;
     Events::gameProcessEvent += []() {
