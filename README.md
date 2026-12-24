@@ -20,7 +20,10 @@ Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one
 - Keeps GTA's native mad-driver behavior enabled.
 
 ### Close vehicle pursuit and tactical stopping
-- Reserves one nearby police automobile as a dedicated close chaser while CJ is driving.
+- `ClosePursuit` enables/disables the dedicated close-chase role.
+- `ClosePursuitVehicles` controls how many police automobiles are reserved for close pursuit (bounded by `InterceptionVehicles`).
+- Reserves the configured number of nearby police automobiles as dedicated close chasers while CJ is driving.
+- If the normal interception quota is already filled by motorcycles, the plugin can assign an additional nearby police automobile for the configured close-pursuit role.
 - Uses GTA's native RAMPLAYER_FARAWAY mission, which transitions to RAMPLAYER_CLOSE as the police car catches up to CJ.
 - Reasserts the close-chase role during pursuit scans, including when GTA has already assigned police vehicles to interception missions.
 - Assigns up to 6 nearby police vehicles to active interception.
@@ -39,7 +42,7 @@ GitHub Actions fetches the official AML PSDK and AML template sources, then buil
 The starter configuration is `configs/ExtendedPoliceLite.ini`.
 
 - `FAIR_POLICE`: defense toggle, response window, and assistance radii.
-- `PURSUIT`: pursuit unit caps, police cruise speed, speed multiplier, speed scale, interception vehicle count, blocker count, and scan radius/cooldown.
+- `PURSUIT`: pursuit unit caps, cruise speed, autopilot speed multiplier, autopilot speed scale, close-pursuit toggle/count, interception vehicle count, blocker count, and scan radius/cooldown.
 
 ## Verification notes
 
