@@ -149,12 +149,12 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         !player || !player->bInVehicle || !pool) return;
 
     const uint32_t cooldown = static_cast<uint32_t>(std::max(
-        1500, std::min(cfg->GetInt("InterceptionCooldownMs", 4500, "PURSUIT"), 15000)));
+        1500, std::min(cfg->GetInt("InterceptionCooldownMs", 3000, "PURSUIT"), 15000)));
     if (static_cast<uint32_t>(now - g_lastInterceptionScan) < cooldown) return;
     g_lastInterceptionScan = now;
 
     const float radius = std::max(80.0f, std::min(
-        cfg->GetFloat("InterceptionRadius", 350.0f, "PURSUIT"), 700.0f));
+        cfg->GetFloat("InterceptionRadius", 550.0f, "PURSUIT"), 700.0f));
     const float radiusSq = radius * radius;
     const int desired = std::max(1, std::min(
         cfg->GetInt("InterceptionVehicles", 6, "PURSUIT"), kMaxInterceptors));
@@ -271,14 +271,22 @@ void ProcessPursuitTuning(uint32_t now) {
         CPed* player = FindPlayerPed(0);
         if (!IsAlive(player) || !player->bInVehicle || !player->m_pVehicle) return;
 
-        const float radius = cfg->GetFloat("PursuitRadius", 275.0f, "PURSUIT");
+        const float radius = cfg->GetFloat("PursuitRadius", 500.0f, "PURSUIT");
         const float radiusSq = radius * radius;
         for (int i = 0; i < pool->m_nSize; ++i) {
             CPed* cop = pool->GetAt(i);
             if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
                 !cop->m_pVehicle || cop->m_pVehicle->m_pDriver != cop) continue;
             if (DistanceSquared(cop->GetPosition(), player->GetPosition()) > radiusSq) continue;
-            cop->m_pVehicle->bMadDriver = true;
+            CVehicle* policeVehicle = cop->m_pVehicle;
+            policeVehicle->bMadDriver = true;
+            policeVehicle->m_autoPilot.m_nCruiseSpeed = static_cast<unsigned char>(
+                std::max(40, std::min(cfg->GetInt("PoliceCruiseSpeed", 105, "PURSUIT"), 180)));
+            policeVehicle->m_autoPilot.m_nSpeedScaleFactor = std::max(1000, std::min(
+                cfg->GetInt("PoliceSpeedScale", 1400, "PURSUIT"), 2000));
+            policeVehicle->m_autoPilot.m_fSpeedMult = std::max(1.0f, std::min(
+                cfg->GetFloat("PoliceSpeedMultiplier", 1.55f, "PURSUIT"), 2.0f));
+            policeVehicle->m_autoPilot.m_pTargetCar = player->m_pVehicle;
         }
 
         ProcessTacticalInterception(now, pool, player);
@@ -291,7 +299,7 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.1.1 loaded");
+    logger->Info("ExtendedPoliceLite 0.2.0 loaded");
 
     Events::pedDamageResponseEvent += OnPedDamage;
     Events::gameProcessEvent += []() {
