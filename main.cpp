@@ -19,11 +19,13 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.0, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.1, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
 constexpr uint32_t kDefenseWindowMs = 12000;
+constexpr uint32_t kCombatTaskRefreshMs = 2500;
+constexpr uint32_t kAimThreatWindowMs = 3500;
 constexpr float kPoliceHelpRadius = 65.0f;
 constexpr float kAttackerRadius = 100.0f;
 constexpr int kMaxInterceptors = 10;
@@ -33,7 +35,9 @@ int g_victimRef = -1;
 uint32_t g_defenseUntil = 0;
 uint32_t g_lastDefenseScan = 0;
 int g_defenders[kMaxDefenders]{};
+uint32_t g_defenderRefreshAt[kMaxDefenders]{};
 int g_defenderCount = 0;
+uint32_t g_lastAimThreatScan = 0;
 bool g_savedWantedSettings = false;
 uint16_t g_originalRoadblockChance = 0;
 uint8_t g_originalMaxCops = 0;
@@ -66,9 +70,57 @@ bool WasAlreadyAssigned(int ref) {
     return false;
 }
 
-void RememberDefender(int ref) {
-    if (g_defenderCount < kMaxDefenders)
-        g_defenders[g_defenderCount++] = ref;
+int FindDefenderSlot(int ref) {
+    for (int i = 0; i < g_defenderCount; ++i)
+        if (g_defenders[i] == ref) return i;
+    return -1;
+}
+
+void RememberDefender(int ref, uint32_t now) {
+    if (g_defenderCount >= kMaxDefenders) return;
+    g_defenders[g_defenderCount] = ref;
+    g_defenderRefreshAt[g_defenderCount] = now;
+    ++g_defenderCount;
+}
+
+void AssignCombatTask(CPed* cop, int copRef, uint32_t now) {
+    if (!IsAlive(cop) || !IsPolice(cop) || cop->bInVehicle) return;
+    cop->bFleeWhenStanding = false;
+    cop->bDontFight = false;
+    cop->bStopAndShoot = true;
+    Command<TASK_KILL_CHAR_ON_FOOT>(copRef, g_attackerRef);
+    const int slot = FindDefenderSlot(copRef);
+    if (slot < 0) RememberDefender(copRef, now);
+    else g_defenderRefreshAt[slot] = now;
+}
+
+void PollPlayerWeaponThreat(uint32_t now) {
+    if (static_cast<uint32_t>(now - g_lastAimThreatScan) < 150) return;
+    g_lastAimThreatScan = now;
+
+    CPed* player = FindPlayerPed(0);
+    if (!IsAlive(player) || !player->bIsAimingGun || !player->m_pTargetedObject ||
+        !player->m_pTargetedObject->IsPed()) return;
+
+    CPed* target = static_cast<CPed*>(player->m_pTargetedObject);
+    if (!IsAlive(target) || !IsPolice(target)) return;
+
+    const int playerRef = CPools::GetPedRef(player);
+    const int targetRef = CPools::GetPedRef(target);
+    if (playerRef < 0 || targetRef < 0) return;
+
+    CPed* currentAttacker = g_attackerRef >= 0 ? CPools::GetPed(g_attackerRef) : nullptr;
+    const bool active = IsAlive(currentAttacker) &&
+        static_cast<int32_t>(g_defenseUntil - now) > 0;
+    if (active && g_attackerRef != playerRef) return;
+
+    if (!active) {
+        g_attackerRef = playerRef;
+        g_victimRef = targetRef;
+        g_defenderCount = 0;
+        logger->Info("Police threat response: player aiming at cop=%d", targetRef);
+    }
+    g_defenseUntil = now + kAimThreatWindowMs;
 }
 
 void OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
@@ -80,7 +132,7 @@ void OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
 
     CPed* shooter = static_cast<CPed*>(owner);
     CPed* victim = static_cast<CPed*>(target);
-    if (!IsAlive(shooter) || shooter->IsPlayer() || IsPolice(shooter) ||
+    if (!IsAlive(shooter) || IsPolice(shooter) ||
         !IsAlive(victim) || victim == shooter) return;
 
     const int shooterRef = CPools::GetPedRef(shooter);
@@ -133,6 +185,24 @@ void ProcessFairDefense(uint32_t now) {
         return;
     }
 
+    // Reassert combat for officers already recruited into this incident.
+    // GTA can replace a scripted task with ambient wandering; refresh only
+    // periodically so we do not restart the combat task every frame.
+    for (int i = 0; i < g_defenderCount; ) {
+        CPed* cop = CPools::GetPed(g_defenders[i]);
+        if (!IsAlive(cop) || !IsPolice(cop) || cop->bInVehicle) {
+            for (int j = i + 1; j < g_defenderCount; ++j) {
+                g_defenders[j - 1] = g_defenders[j];
+                g_defenderRefreshAt[j - 1] = g_defenderRefreshAt[j];
+            }
+            --g_defenderCount;
+            continue;
+        }
+        if (static_cast<uint32_t>(now - g_defenderRefreshAt[i]) >= kCombatTaskRefreshMs)
+            AssignCombatTask(cop, g_defenders[i], now);
+        ++i;
+    }
+
     const float victimRadius = cfg->GetFloat("PoliceHelpRadius", kPoliceHelpRadius, "FAIR_POLICE");
     const float shooterRadius = cfg->GetFloat("AttackerRadius", kAttackerRadius, "FAIR_POLICE");
     const float victimRadiusSq = victimRadius * victimRadius;
@@ -143,7 +213,7 @@ void ProcessFairDefense(uint32_t now) {
         if (!IsAlive(cop) || !IsPolice(cop) || cop->bInVehicle) continue;
 
         const int copRef = CPools::GetPedRef(cop);
-        if (copRef < 0 || WasAlreadyAssigned(copRef)) continue;
+        if (copRef < 0) continue;
 
         const bool nearVictim = IsAlive(victim) &&
             DistanceSquared(cop->GetPosition(), victim->GetPosition()) <= victimRadiusSq;
@@ -151,18 +221,14 @@ void ProcessFairDefense(uint32_t now) {
             DistanceSquared(cop->GetPosition(), attacker->GetPosition()) <= shooterRadiusSq;
         if (!nearVictim && !nearShooter) continue;
 
-        // Arm only responding officers; force firearm combat and disable
-        // the ordinary flee-when-standing behavior for the duration.
-        cop->GiveWeapon(WEAPONTYPE_M4, 600, true);
-        cop->bFleeWhenStanding = false;
-        cop->bDontFight = false;
-        cop->bStopAndShoot = true;
+        // Preserve the officer's native weapon inventory. Never grant or
+        // switch weapons; only establish the combat task and no-flee flags.
         attacker->bWantedByPolice = true;
-
-        Command<TASK_KILL_CHAR_ON_FOOT>(copRef, g_attackerRef);
-        RememberDefender(copRef);
-        logger->Info("Armed police response: cop=%d locked shooter=%d",
-                     copRef, g_attackerRef);
+        if (FindDefenderSlot(copRef) < 0) {
+            AssignCombatTask(cop, copRef, now);
+            logger->Info("Police combat assigned: cop=%d locked offender=%d",
+                         copRef, g_attackerRef);
+        }
     }
 }
 
@@ -335,6 +401,7 @@ ON_MOD_LOAD() {
     Events::gameProcessEvent += []() {
         if (!cfg->GetBool("Enabled", true, "GENERAL")) return;
         const uint32_t now = CTimer::GetTimeMS();
+        PollPlayerWeaponThreat(now);
         ProcessFairDefense(now);
         ProcessPursuitTuning(now);
     };
