@@ -306,7 +306,13 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
             // pursuit role up to the user-configured count.
             if (vehicle->IsAutomobile() &&
                 closePursuitAssigned < closePursuitVehicles) {
-                vehicle->m_autoPilot.m_nCarMission = MISSION_RAMPLAYER_FARAWAY;
+                // Do not reset RAMPLAYER_CLOSE on every scan. GTA switches
+                // FARAWAY to CLOSE itself when the police car reaches CJ.
+                const eCarMission mission = vehicle->m_autoPilot.m_nCarMission;
+                if (mission != MISSION_RAMPLAYER_FARAWAY &&
+                    mission != MISSION_RAMPLAYER_CLOSE) {
+                    vehicle->m_autoPilot.m_nCarMission = MISSION_RAMPLAYER_FARAWAY;
+                }
                 ++closePursuitAssigned;
             }
             vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
@@ -338,9 +344,9 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         if (!cop || !cop->m_pVehicle) continue;
         CVehicle* vehicle = cop->m_pVehicle;
 
-        // Native GTA pursuit mission: the car AI navigates toward CJ and
-        // transitions into BLOCKPLAYER_CLOSE when it reaches its intercept
-        // distance. This is the game's own tactical blocking behavior.
+        // Native GTA pursuit missions handle the approach and close-range phase.
+        // RAMPLAYER_FARAWAY transitions to RAMPLAYER_CLOSE at GTA's native
+        // switch distance; BLOCKPLAYER_FARAWAY similarly becomes BLOCKPLAYER_CLOSE.
         vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
         vehicle->m_autoPilot.m_nCruiseSpeed = static_cast<unsigned char>(cruiseSpeed);
         vehicle->m_autoPilot.m_nSpeedScaleFactor = speedScale;
