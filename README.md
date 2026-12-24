@@ -19,7 +19,10 @@ Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one
 - Expands the police pursuit/interception scan radius.
 - Keeps GTA's native mad-driver behavior enabled.
 
-### Tactical vehicle stopping
+### Close vehicle pursuit and tactical stopping
+- Reserves one nearby police automobile as a dedicated close chaser while CJ is driving.
+- Uses GTA's native RAMPLAYER_FARAWAY mission, which transitions to RAMPLAYER_CLOSE as the police car catches up to CJ.
+- Reasserts the close-chase role during pursuit scans, including when GTA has already assigned police vehicles to interception missions.
 - Assigns up to 6 nearby police vehicles to active interception.
 - Police cars use native block-player missions to try to get ahead and block CJ.
 - Other units, including police motorcycles, can use native ram-player missions to pressure and stop CJ's vehicle.
