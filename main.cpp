@@ -19,7 +19,7 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.2, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.3, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
@@ -276,6 +276,7 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
     for (int i = 0; i < desired; ++i) selectedDist[i] = radiusSq;
 
     int alreadyIntercepting = 0;
+    bool closePursuitAssigned = false;
     for (int i = 0; i < pool->m_nSize; ++i) {
         CPed* cop = pool->GetAt(i);
         if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
@@ -288,6 +289,13 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         if (dist > radiusSq) continue;
 
         if (IsBlockingMission(vehicle->m_autoPilot.m_nCarMission)) {
+            // Keep one existing police automobile dedicated to close pursuit,
+            // even when GTA has already assigned every available unit a
+            // blocking/ramming mission.
+            if (vehicle->IsAutomobile() && !closePursuitAssigned) {
+                vehicle->m_autoPilot.m_nCarMission = MISSION_RAMPLAYER_FARAWAY;
+                closePursuitAssigned = true;
+            }
             vehicle->m_autoPilot.m_nCarDrivingStyle = DRIVINGSTYLE_PLOUGH_THROUGH;
             vehicle->m_autoPilot.m_nCruiseSpeed = static_cast<unsigned char>(cruiseSpeed);
             vehicle->m_autoPilot.m_nSpeedScaleFactor = speedScale;
@@ -325,8 +333,13 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
         vehicle->m_autoPilot.m_nSpeedScaleFactor = speedScale;
         vehicle->m_autoPilot.m_fSpeedMult = speedMultiplier;
         vehicle->m_autoPilot.m_pTargetCar = player->m_pVehicle;
-        vehicle->m_autoPilot.m_nCarMission = vehicle->IsBike() || i >= blockerCount
-            ? MISSION_RAMPLAYER_FARAWAY : MISSION_BLOCKPLAYER_FARAWAY;
+        // If an existing pursuit unit did not already claim the close-chase
+        // role, reserve the nearest newly selected police automobile for it.
+        const bool closeChaser = vehicle->IsAutomobile() && !closePursuitAssigned;
+        if (closeChaser) closePursuitAssigned = true;
+        vehicle->m_autoPilot.m_nCarMission =
+            (closeChaser || vehicle->IsBike() || i >= blockerCount)
+                ? MISSION_RAMPLAYER_FARAWAY : MISSION_BLOCKPLAYER_FARAWAY;
         vehicle->bMadDriver = true;
         logger->Info("Police interceptor assigned: cop=%d distance=%.1f", CPools::GetPedRef(cop),
                      std::sqrt(selectedDist[i]));
@@ -403,7 +416,7 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.3.2 loaded");
+    logger->Info("ExtendedPoliceLite 0.3.3 loaded");
 
     Events::weaponFireEvent += OnWeaponFire;
     Events::gameProcessEvent += []() {
