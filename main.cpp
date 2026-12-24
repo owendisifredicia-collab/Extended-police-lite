@@ -165,7 +165,7 @@ void ProcessTacticalInterception(uint32_t now, CPedPool* pool, CPed* player) {
     for (int i = 0; i < pool->m_nSize; ++i) {
         CPed* cop = pool->GetAt(i);
         if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
-            !cop->m_bIAmDriver || !cop->m_pVehicle) continue;
+            !cop->m_pVehicle || cop->m_pVehicle->m_pDriver != cop) continue;
 
         CVehicle* vehicle = cop->m_pVehicle;
         if (!vehicle->bIsLawEnforcer) continue;
