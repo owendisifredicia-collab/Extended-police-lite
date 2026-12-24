@@ -19,7 +19,7 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.2.0, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.0, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
@@ -29,6 +29,7 @@ constexpr float kAttackerRadius = 100.0f;
 constexpr int kMaxInterceptors = 10;
 
 int g_attackerRef = -1;
+int g_victimRef = -1;
 uint32_t g_defenseUntil = 0;
 uint32_t g_lastDefenseScan = 0;
 int g_defenders[kMaxDefenders]{};
@@ -70,56 +71,72 @@ void RememberDefender(int ref) {
         g_defenders[g_defenderCount++] = ref;
 }
 
-void OnPedDamage(CPedDamageResponseCalculator* calculator, CPed* victim,
-                 CPedDamageResponse& response, bool /*speak*/) {
+bool OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
+                  CVector* /*barrel*/, CEntity* target, CVector* /*targetPos*/,
+                  CVector* /*driveByPos*/) {
     if (!cfg->GetBool("Enabled", true, "GENERAL") ||
-        !cfg->GetBool("FairDefense", true, "FAIR_POLICE")) return;
-    if (!calculator || !victim || !victim->IsPlayer() || !response.m_bAffectsPed) return;
+        !cfg->GetBool("FairDefense", true, "FAIR_POLICE")) return true;
+    if (!owner || !owner->IsPed() || !target || !target->IsPed()) return true;
 
-    const CEntity* inflictor = calculator->m_pInflictor;
-    if (!inflictor || !inflictor->IsPed()) return;
+    CPed* shooter = static_cast<CPed*>(owner);
+    CPed* victim = static_cast<CPed*>(target);
+    if (!IsAlive(shooter) || shooter->IsPlayer() || IsPolice(shooter) ||
+        !IsAlive(victim) || victim == shooter) return true;
 
-    CPed* attacker = static_cast<CPed*>(const_cast<CEntity*>(inflictor));
-    if (!IsAlive(attacker) || attacker->IsPlayer()) return;
+    const int shooterRef = CPools::GetPedRef(shooter);
+    const int victimRef = CPools::GetPedRef(victim);
+    if (shooterRef < 0 || victimRef < 0) return true;
 
-    const int ref = CPools::GetPedRef(attacker);
-    if (ref < 0) return;
+    const uint32_t now = CTimer::GetTimeMS();
+    CPed* currentShooter = g_attackerRef >= 0 ? CPools::GetPed(g_attackerRef) : nullptr;
+    const bool incidentActive = IsAlive(currentShooter) &&
+        static_cast<int32_t>(g_defenseUntil - now) > 0;
 
-    // Only NPC damage against CJ starts/refreshes this protection window.
-    // CJ's retaliation is ignored, so police retain the original aggressor.
-    g_attackerRef = ref;
-    g_defenseUntil = CTimer::GetTimeMS() +
-        static_cast<uint32_t>(std::max(2000, std::min(
-            cfg->GetInt("DefenseWindowMs", static_cast<int>(kDefenseWindowMs), "FAIR_POLICE"), 30000)));
-    g_defenderCount = 0;
-    logger->Info("Fair defense triggered: attacker ref=%d", ref);
+    // Keep the first shooter locked for this incident. A later offender
+    // cannot replace the target while the first offender is still active.
+    if (incidentActive && shooterRef != g_attackerRef) return true;
+    if (!incidentActive) {
+        g_attackerRef = shooterRef;
+        g_victimRef = victimRef;
+        g_defenderCount = 0;
+        logger->Info("Crime response triggered by first shooter: shooter=%d victim=%d",
+                     shooterRef, victimRef);
+    }
+
+    const int windowMs = std::max(5000, std::min(
+        cfg->GetInt("DefenseWindowMs", 30000, "FAIR_POLICE"), 60000));
+    g_defenseUntil = now + static_cast<uint32_t>(windowMs);
+    return true;
 }
 
 void ProcessFairDefense(uint32_t now) {
     if (!cfg->GetBool("Enabled", true, "GENERAL") ||
         !cfg->GetBool("FairDefense", true, "FAIR_POLICE")) return;
+
     if (g_attackerRef < 0 || static_cast<int32_t>(g_defenseUntil - now) <= 0) {
         g_attackerRef = -1;
+        g_victimRef = -1;
         g_defenderCount = 0;
         return;
     }
     if (static_cast<uint32_t>(now - g_lastDefenseScan) < 500) return;
     g_lastDefenseScan = now;
 
-    CPed* player = FindPlayerPed(0);
     CPed* attacker = CPools::GetPed(g_attackerRef);
+    CPed* victim = g_victimRef >= 0 ? CPools::GetPed(g_victimRef) : nullptr;
     CPedPool* pool = CPools::ms_pPedPool;
-    if (!IsAlive(player) || !IsAlive(attacker) || !pool ||
-        !pool->m_pObjects || !pool->m_byteMap || pool->m_nSize <= 0) {
+    if (!IsAlive(attacker) || !pool || !pool->m_pObjects ||
+        !pool->m_byteMap || pool->m_nSize <= 0) {
         g_attackerRef = -1;
+        g_victimRef = -1;
         g_defenderCount = 0;
         return;
     }
 
-    const float playerRadius = cfg->GetFloat("PoliceHelpRadius", kPoliceHelpRadius, "FAIR_POLICE");
-    const float attackerRadius = cfg->GetFloat("AttackerRadius", kAttackerRadius, "FAIR_POLICE");
-    const float playerRadiusSq = playerRadius * playerRadius;
-    const float attackerRadiusSq = attackerRadius * attackerRadius;
+    const float victimRadius = cfg->GetFloat("PoliceHelpRadius", kPoliceHelpRadius, "FAIR_POLICE");
+    const float shooterRadius = cfg->GetFloat("AttackerRadius", kAttackerRadius, "FAIR_POLICE");
+    const float victimRadiusSq = victimRadius * victimRadius;
+    const float shooterRadiusSq = shooterRadius * shooterRadius;
 
     for (int i = 0; i < pool->m_nSize; ++i) {
         CPed* cop = pool->GetAt(i);
@@ -127,12 +144,25 @@ void ProcessFairDefense(uint32_t now) {
 
         const int copRef = CPools::GetPedRef(cop);
         if (copRef < 0 || WasAlreadyAssigned(copRef)) continue;
-        if (DistanceSquared(cop->GetPosition(), player->GetPosition()) > playerRadiusSq) continue;
-        if (DistanceSquared(cop->GetPosition(), attacker->GetPosition()) > attackerRadiusSq) continue;
+
+        const bool nearVictim = IsAlive(victim) &&
+            DistanceSquared(cop->GetPosition(), victim->GetPosition()) <= victimRadiusSq;
+        const bool nearShooter =
+            DistanceSquared(cop->GetPosition(), attacker->GetPosition()) <= shooterRadiusSq;
+        if (!nearVictim && !nearShooter) continue;
+
+        // Arm only responding officers; force firearm combat and disable
+        // the ordinary flee-when-standing behavior for the duration.
+        cop->GiveWeapon(WEAPON_M4, 600, true);
+        cop->bFleeWhenStanding = false;
+        cop->bDontFight = false;
+        cop->bStopAndShoot = true;
+        attacker->bWantedByPolice = true;
 
         Command<TASK_KILL_CHAR_ON_FOOT>(copRef, g_attackerRef);
         RememberDefender(copRef);
-        logger->Info("Police assists player: cop=%d attacker=%d", copRef, g_attackerRef);
+        logger->Info("Armed police response: cop=%d locked shooter=%d",
+                     copRef, g_attackerRef);
     }
 }
 
@@ -299,9 +329,9 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.2.0 loaded");
+    logger->Info("ExtendedPoliceLite 0.3.0 loaded");
 
-    Events::pedDamageResponseEvent += OnPedDamage;
+    Events::weaponFireEvent += OnWeaponFire;
     Events::gameProcessEvent += []() {
         if (!cfg->GetBool("Enabled", true, "GENERAL")) return;
         const uint32_t now = CTimer::GetTimeMS();
