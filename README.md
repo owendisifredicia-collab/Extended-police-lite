@@ -4,10 +4,12 @@ Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one
 
 ## Features
 
-### Fair police response
-- Detects an NPC damaging CJ through the AML PSDK ped-damage response event.
-- Nearby on-foot police are assigned the original aggressor as their combat target.
-- CJ's retaliation does not replace the recorded aggressor, so assisting police do not intentionally switch to CJ.
+### Armed crime response
+- Uses AML PSDK's `weaponFireEvent`, not the damage/hit event: a shot aimed at a ped triggers the response before the victim needs to take damage.
+- Detects NPC-on-NPC and NPC-on-CJ shooting. Player-fired shots and police-fired shots do not trigger this civilian-crime response.
+- Locks the first shooter for the incident. A pause between shots does not change the target; later shooters cannot replace the original offender while the incident is active.
+- Responding officers receive an M4, are ordered to use firearm combat against the locked shooter, and have the ordinary flee-when-standing behavior disabled.
+- No arrest/cuffing behavior is added in this update.
 
 ### Stronger pursuit
 - Raises the wanted-system limits to 10 cops and up to 8 police pursuit vehicles (bounded by GTA's native pursuit arrays).
