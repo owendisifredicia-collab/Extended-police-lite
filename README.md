@@ -1,40 +1,47 @@
 # Extended Police Lite
 
-Native AML plugin for GTA San Andreas Android 2.10 ARM64. Target output: one library, `libExtendedPoliceLite.so`.
+Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one library: `libExtendedPoliceLite.so`.
 
 ## Features
 
 ### Fair police response
-- Detects NPC damage to CJ through the AML PSDK ped-damage response event.
-- Nearby on-foot police within the configured radius are ordered to attack the NPC that initiated the attack.
-- CJ's retaliation is intentionally ignored by the incident detector, so assisting police keep the original aggressor as their target.
-- The defense window and detection radii are configurable.
+- Detects an NPC damaging CJ through the AML PSDK ped-damage response event.
+- Nearby on-foot police are assigned the original aggressor as their combat target.
+- CJ's retaliation does not replace the recorded aggressor, so assisting police do not intentionally switch to CJ.
+- Defense duration and radii are configurable.
 
-### Aggressive pursuit
-- During a wanted-level pursuit, nearby police drivers in vehicles receive GTA's native `bMadDriver` flag, encouraging more aggressive driving while preserving the game's existing pursuit task.
-- The native wanted-system roadblock chance is raised during pursuit and restored when the wanted level returns to zero.
-- No custom vehicle steering or teleportation is used.
+### Aggressive pursuit and tactical interception
+- Nearby police drivers use GTA's native mad-driver behavior during pursuit.
+- A limited number of police cars are assigned GTA's native `MISSION_BLOCKPLAYER_FARAWAY` car mission. The game's own CarAI transitions this to `MISSION_BLOCKPLAYER_CLOSE` as the unit closes in, attempting to position itself to block CJ's route.
+- Police driving style is set to `DRIVINGSTYLE_PLOUGH_THROUGH` for more assertive pursuit driving.
+- The wanted-system roadblock chance is raised during pursuit and restored when the wanted level clears.
+- No vehicle teleportation or hand-written steering physics are used.
 
 ## Build
 
-The project uses the official AML PSDK and AML mod template as Git submodules.
+GitHub Actions fetches the official AML PSDK and AML template sources during the workflow, then builds ARM64:
 
 ```sh
-git clone --recurse-submodules https://github.com/owendisifredicia-collab/Extended-police-lite.git
+git clone https://github.com/owendisifredicia-collab/Extended-police-lite.git
 cd Extended-police-lite
+git clone --depth 1 https://github.com/AndroidModLoader/aml-psdk.git third_party/aml-psdk
+git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git third_party/aml-template
 ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
 ```
 
 Target ABI: `arm64-v8a`; NDK C++17. Output: `libs/arm64-v8a/libExtendedPoliceLite.so`.
 
-GitHub Actions builds on every push to `main` and uploads the ARM64 library as the `ExtendedPoliceLite-ARM64` artifact.
+GitHub Actions uploads the library as the `ExtendedPoliceLite-ARM64` artifact after a successful build.
 
 ## Configuration
 
-The starter configuration is in `configs/ExtendedPoliceLite.ini`. The plugin config name is `ExtendedPoliceLite`.
+The starter configuration is `configs/ExtendedPoliceLite.ini`. Runtime config name: `ExtendedPoliceLite`.
 
-## Runtime limits and verification
+- `FAIR_POLICE`: defense toggle, response window, and assistance radii.
+- `PURSUIT`: aggressive pursuit, roadblock chance, pursuit radius, interceptor count, scan cooldown, and interception radius.
 
-- Fair-defense support currently assigns assistance to nearby on-foot police. Police already driving in a vehicle are not ordered to exit and join the fight.
-- The native mad-driver flag and roadblock chance improve pursuit pressure, but do not guarantee a deliberate tactical lane-cutoff maneuver. A dedicated interception controller would require a separate, verified vehicle-task implementation.
-- A successful CI compile does not prove in-game behavior. Test on GTA SA Android 2.10 ARM64 and inspect the AML log before treating the build as stable.
+## Verification notes
+
+- Fair-defense currently assigns assistance to nearby on-foot police. Police already driving are not ordered to exit their vehicles.
+- Tactical interception relies on the game's native police-car mission implementation; actual path choice and whether a unit successfully gets ahead depend on road layout, traffic, and game AI.
+- A successful CI build confirms compilation only. In-game behavior still needs validation on GTA SA Android 2.10 ARM64.
