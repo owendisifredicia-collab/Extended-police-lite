@@ -19,7 +19,7 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.1, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.2, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
@@ -88,6 +88,14 @@ void AssignCombatTask(CPed* cop, int copRef, uint32_t now) {
     cop->bFleeWhenStanding = false;
     cop->bDontFight = false;
     cop->bStopAndShoot = true;
+
+    // Police already carry their service pistol in vanilla GTA. Select that
+    // existing weapon before issuing the combat task; do not grant ammo or
+    // add a weapon. If a ped genuinely has no pistol, leave its inventory
+    // untouched rather than manufacturing one.
+    if (cop->DoWeHaveWeaponAvailable(WEAPONTYPE_PISTOL))
+        cop->SetCurrentWeapon(WEAPONTYPE_PISTOL);
+
     Command<TASK_KILL_CHAR_ON_FOOT>(copRef, g_attackerRef);
     const int slot = FindDefenderSlot(copRef);
     if (slot < 0) RememberDefender(copRef, now);
@@ -395,7 +403,7 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.3.0 loaded");
+    logger->Info("ExtendedPoliceLite 0.3.2 loaded");
 
     Events::weaponFireEvent += OnWeaponFire;
     Events::gameProcessEvent += []() {
