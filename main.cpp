@@ -71,21 +71,21 @@ void RememberDefender(int ref) {
         g_defenders[g_defenderCount++] = ref;
 }
 
-bool OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
+void OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
                   CVector* /*barrel*/, CEntity* target, CVector* /*targetPos*/,
                   CVector* /*driveByPos*/) {
     if (!cfg->GetBool("Enabled", true, "GENERAL") ||
-        !cfg->GetBool("FairDefense", true, "FAIR_POLICE")) return true;
-    if (!owner || !owner->IsPed() || !target || !target->IsPed()) return true;
+        !cfg->GetBool("FairDefense", true, "FAIR_POLICE")) return;
+    if (!owner || !owner->IsPed() || !target || !target->IsPed()) return;
 
     CPed* shooter = static_cast<CPed*>(owner);
     CPed* victim = static_cast<CPed*>(target);
     if (!IsAlive(shooter) || shooter->IsPlayer() || IsPolice(shooter) ||
-        !IsAlive(victim) || victim == shooter) return true;
+        !IsAlive(victim) || victim == shooter) return;
 
     const int shooterRef = CPools::GetPedRef(shooter);
     const int victimRef = CPools::GetPedRef(victim);
-    if (shooterRef < 0 || victimRef < 0) return true;
+    if (shooterRef < 0 || victimRef < 0) return;
 
     const uint32_t now = CTimer::GetTimeMS();
     CPed* currentShooter = g_attackerRef >= 0 ? CPools::GetPed(g_attackerRef) : nullptr;
@@ -94,7 +94,7 @@ bool OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
 
     // Keep the first shooter locked for this incident. A later offender
     // cannot replace the target while the first offender is still active.
-    if (incidentActive && shooterRef != g_attackerRef) return true;
+    if (incidentActive && shooterRef != g_attackerRef) return;
     if (!incidentActive) {
         g_attackerRef = shooterRef;
         g_victimRef = victimRef;
@@ -106,7 +106,7 @@ bool OnWeaponFire(CWeapon* /*weapon*/, CEntity* owner, CVector* /*start*/,
     const int windowMs = std::max(5000, std::min(
         cfg->GetInt("DefenseWindowMs", 30000, "FAIR_POLICE"), 60000));
     g_defenseUntil = now + static_cast<uint32_t>(windowMs);
-    return true;
+    return;
 }
 
 void ProcessFairDefense(uint32_t now) {
