@@ -245,7 +245,7 @@ void ProcessPursuitTuning(uint32_t now) {
         for (int i = 0; i < pool->m_nSize; ++i) {
             CPed* cop = pool->GetAt(i);
             if (!IsAlive(cop) || !IsPolice(cop) || !cop->bInVehicle ||
-                !cop->m_bIAmDriver || !cop->m_pVehicle) continue;
+                !cop->m_pVehicle || cop->m_pVehicle->m_pDriver != cop) continue;
             if (DistanceSquared(cop->GetPosition(), player->GetPosition()) > radiusSq) continue;
             cop->m_pVehicle->bMadDriver = true;
         }
