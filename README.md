@@ -1,8 +1,15 @@
-# Extended Police Lite
+# Extended Police Lite 0.3.5
 
 Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one library: `libExtendedPoliceLite.so`.
 
 ## Features
+
+### Self-defense wanted protection
+- Records an NPC only after that NPC actually damages CJ.
+- Suppresses wanted reports only when CJ retaliates against that same aggressor within the configured time window.
+- Covers assault, shooting, and stabbing crime reports against the recorded aggressor, including direct wanted-floor calls from the standard crime reporter.
+- Does not grant blanket wanted immunity; unrelated targets and other crime categories continue through vanilla wanted handling.
+- `SelfDefenseWantedProtection` toggles the feature; `SelfDefenseWindowMs` controls the retaliation window (1,000–20,000 ms).
 
 ### Armed crime response
 - Uses AML PSDK's `weaponFireEvent`, not the damage/hit event: a shot aimed at a ped triggers the response before the victim needs to take damage.
@@ -41,7 +48,8 @@ GitHub Actions fetches the official AML PSDK and AML template sources, then buil
 
 The starter configuration is `configs/ExtendedPoliceLite.ini`.
 
-- `FAIR_POLICE`: defense toggle, response window, and assistance radii.
+- `SELF_DEFENSE`: self-defense wanted-protection toggle and retaliation window.
+- `FAIR_POLICE`: police response toggle, response window, and assistance radii.
 - `PURSUIT`: pursuit unit caps, cruise speed, autopilot speed multiplier, autopilot speed scale, close-pursuit toggle/count, interception vehicle count, blocker count, and scan radius/cooldown.
 
 ## Verification notes
