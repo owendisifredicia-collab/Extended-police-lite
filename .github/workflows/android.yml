@@ -2,7 +2,7 @@ name: Android ARM64 build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/self-defense-wanted-protection]
   workflow_dispatch:
 
 jobs:
@@ -37,9 +37,18 @@ jobs:
       - name: Build libExtendedPoliceLite.so
         run: ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk
 
+      - name: Package install ZIP
+        run: |
+          mkdir -p install/mods install/configs
+          cp libs/arm64-v8a/libExtendedPoliceLite.so install/mods/
+          cp configs/ExtendedPoliceLite.ini install/configs/
+          (cd install && zip -r ../ExtendedPoliceLite-ARM64-v0.3.5-INSTALL.zip .)
+
       - name: Upload ARM64 plugin
         uses: actions/upload-artifact@v4
         with:
-          name: ExtendedPoliceLite-ARM64
-          path: libs/arm64-v8a/libExtendedPoliceLite.so
+          name: ExtendedPoliceLite-ARM64-v0.3.5
+          path: |
+            libs/arm64-v8a/libExtendedPoliceLite.so
+            ExtendedPoliceLite-ARM64-v0.3.5-INSTALL.zip
           if-no-files-found: error
