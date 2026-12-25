@@ -60,3 +60,8 @@ The starter configuration is `configs/ExtendedPoliceLite.ini`.
 - The game still controls which police vehicle models spawn; the plugin increases the available pursuit vehicle limit and applies the same pursuit behavior to spawned police cars and bikes.
 - Tactical mission success depends on road layout, traffic, vehicle condition, and the game's native AI.
 - A successful CI build confirms compilation only. In-game behavior still needs validation on GTA SA Android 2.10 ARM64.
+
+
+### Self-defense wanted protection (v0.3.5)
+
+Retaliatory hit/shoot crimes are matched using the GTA ped-pool reference used by the crime event system. The matching immediate wanted-level assignment is also intercepted once, only for a recently recorded aggressor.
