@@ -2,7 +2,7 @@ name: Android ARM64 build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/self-defense-wanted-protection]
   workflow_dispatch:
 
 jobs:
