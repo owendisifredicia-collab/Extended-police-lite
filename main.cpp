@@ -19,7 +19,7 @@
 #include <aml-psdk/game_sa/other/Wanted.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
-MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.4, Owen, ExtendedPoliceLite)
+MYMODCFGNAME(net.owendisifredicia.extendedpolicelite, ExtendedPoliceLite, 0.3.5, Owen, ExtendedPoliceLite)
 
 namespace {
 constexpr int kMaxDefenders = 96;
@@ -29,6 +29,11 @@ constexpr uint32_t kAimThreatWindowMs = 3500;
 constexpr float kPoliceHelpRadius = 65.0f;
 constexpr float kAttackerRadius = 100.0f;
 constexpr int kMaxInterceptors = 10;
+constexpr int kSelfDefenseSlots = 8;
+constexpr uint32_t kSelfDefenseWindowMs = 10000;
+
+struct SelfDefenseRecord { int aggressorRef = -1; uint32_t expiresAt = 0; };
+SelfDefenseRecord g_selfDefenseRecords[kSelfDefenseSlots]{};
 
 int g_attackerRef = -1;
 int g_victimRef = -1;
@@ -238,6 +243,74 @@ void ProcessFairDefense(uint32_t now) {
                          copRef, g_attackerRef);
         }
     }
+}
+
+void RecordAggressor(CPed* aggressor, uint32_t now) {
+    if (!IsAlive(aggressor) || aggressor->IsPlayer()) return;
+    const int ref = CPools::GetPedRef(aggressor);
+    if (ref < 0) return;
+    int slot = -1;
+    for (int i = 0; i < kSelfDefenseSlots; ++i) {
+        if (g_selfDefenseRecords[i].aggressorRef == ref) { slot = i; break; }
+        if (slot < 0 && (g_selfDefenseRecords[i].aggressorRef < 0 ||
+            static_cast<int32_t>(g_selfDefenseRecords[i].expiresAt - now) <= 0)) slot = i;
+    }
+    if (slot < 0) slot = 0;
+    g_selfDefenseRecords[slot].aggressorRef = ref;
+    g_selfDefenseRecords[slot].expiresAt = now + kSelfDefenseWindowMs;
+}
+
+void OnPedDamageResponse(CPedDamageResponseCalculator* calculator, CPed* ped,
+                         CPedDamageResponse& /*response*/, bool /*speak*/) {
+    if (!cfg->GetBool("Enabled", true, "GENERAL") ||
+        !cfg->GetBool("SelfDefenseWantedProtection", true, "SELF_DEFENSE") ||
+        !calculator || !ped) return;
+    CPed* player = FindPlayerPed(0);
+    if (!IsAlive(player)) return;
+    // Only damage actually received from an NPC opens the self-defense window.
+    if (ped == player && calculator->m_pInflictor && calculator->m_pInflictor->IsPed()) {
+        CPed* aggressor = static_cast<CPed*>(const_cast<CEntity*>(calculator->m_pInflictor));
+        if (aggressor != player && IsAlive(aggressor))
+            RecordAggressor(aggressor, CTimer::GetTimeMS());
+    }
+}
+
+bool IsSelfDefenseCrime(eCrimeType crimeType) {
+    return crimeType == CRIME_HIT_PED || crimeType == CRIME_HIT_COP ||
+           crimeType == CRIME_SHOOT_PED || crimeType == CRIME_SHOOT_COP ||
+           crimeType == CRIME_STAB_PED || crimeType == CRIME_STAB_COP;
+}
+
+bool IsRecentAggressorCrime(uptr crimeId, uint32_t now) {
+    if (!crimeId) return false;
+    for (int i = 0; i < kSelfDefenseSlots; ++i) {
+        SelfDefenseRecord& record = g_selfDefenseRecords[i];
+        if (record.aggressorRef < 0) continue;
+        if (static_cast<int32_t>(record.expiresAt - now) <= 0) {
+            record.aggressorRef = -1;
+            continue;
+        }
+        CPed* aggressor = CPools::GetPed(record.aggressorRef);
+        if (!IsAlive(aggressor)) { record.aggressorRef = -1; continue; }
+        // GTA's ped-crime ID key is the target entity address.
+        if (reinterpret_cast<uptr>(aggressor) == crimeId) return true;
+    }
+    return false;
+}
+
+DECL_HOOK(bool, AddCrimeToQ, CWanted* wanted, eCrimeType crimeType,
+          uptr crimeId, CVector const& position, bool alreadyReported,
+          bool policeDontReallyCare) {
+    if (cfg->GetBool("Enabled", true, "GENERAL") &&
+        cfg->GetBool("SelfDefenseWantedProtection", true, "SELF_DEFENSE") &&
+        IsSelfDefenseCrime(crimeType) &&
+        IsRecentAggressorCrime(crimeId, CTimer::GetTimeMS())) {
+        logger->Info("Self-defense crime suppressed: type=%d target=%p",
+                     static_cast<int>(crimeType), reinterpret_cast<void*>(crimeId));
+        return true;
+    }
+    return AddCrimeToQ(wanted, crimeType, crimeId, position,
+                       alreadyReported, policeDontReallyCare);
 }
 
 bool IsBlockingMission(eCarMission mission) {
@@ -455,9 +528,11 @@ void ProcessPursuitTuning(uint32_t now) {
 ON_MOD_LOAD() {
     logger->SetTag("ExtendedPoliceLite");
     cfg->Init();
-    logger->Info("ExtendedPoliceLite 0.3.4 loaded");
+    logger->Info("ExtendedPoliceLite 0.3.5 loaded");
 
     Events::weaponFireEvent += OnWeaponFire;
+    Events::pedDamageResponseEvent += OnPedDamageResponse;
+    HOOKSYM(AddCrimeToQ, GetMainLibrary(), "_ZN7CWanted11AddCrimeToQE10eCrimeTypeyRK7CVectorbb");
     Events::gameProcessEvent += []() {
         if (!cfg->GetBool("Enabled", true, "GENERAL")) return;
         const uint32_t now = CTimer::GetTimeMS();
