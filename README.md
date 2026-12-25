@@ -42,6 +42,8 @@ Native AML plugin for GTA San Andreas Android 2.10 ARM64. The project builds one
 
 ## Build
 
+The feature branch is included in the Android ARM64 CI push trigger for validation before merging.
+
 GitHub Actions fetches the official AML PSDK and AML template sources, then builds ARM64. Target ABI: `arm64-v8a`; NDK C++17. Output: `libs/arm64-v8a/libExtendedPoliceLite.so`.
 
 ## Configuration
