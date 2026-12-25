@@ -30,7 +30,6 @@ constexpr float kPoliceHelpRadius = 65.0f;
 constexpr float kAttackerRadius = 100.0f;
 constexpr int kMaxInterceptors = 10;
 constexpr int kSelfDefenseSlots = 8;
-constexpr uint32_t kSelfDefenseWindowMs = 10000;
 
 struct SelfDefenseRecord { int aggressorRef = -1; uint32_t expiresAt = 0; };
 SelfDefenseRecord g_selfDefenseRecords[kSelfDefenseSlots]{};
@@ -257,7 +256,9 @@ void RecordAggressor(CPed* aggressor, uint32_t now) {
     }
     if (slot < 0) slot = 0;
     g_selfDefenseRecords[slot].aggressorRef = ref;
-    g_selfDefenseRecords[slot].expiresAt = now + kSelfDefenseWindowMs;
+    const uint32_t windowMs = static_cast<uint32_t>(std::max(1000, std::min(
+        cfg->GetInt("SelfDefenseWindowMs", 10000, "SELF_DEFENSE"), 20000)));
+    g_selfDefenseRecords[slot].expiresAt = now + windowMs;
 }
 
 void OnPedDamageResponse(CPedDamageResponseCalculator* calculator, CPed* ped,
@@ -296,6 +297,22 @@ bool IsRecentAggressorCrime(uptr crimeId, uint32_t now) {
         if (reinterpret_cast<uptr>(aggressor) == crimeId) return true;
     }
     return false;
+}
+
+DECL_HOOK(void, ReportCrime, eCrimeType crimeType, CEntity* victim,
+          CPed* committedBy) {
+    if (cfg->GetBool("Enabled", true, "GENERAL") &&
+        cfg->GetBool("SelfDefenseWantedProtection", true, "SELF_DEFENSE") &&
+        committedBy && committedBy->IsPlayer() && victim &&
+        IsSelfDefenseCrime(crimeType) &&
+        IsRecentAggressorCrime(reinterpret_cast<uptr>(victim), CTimer::GetTimeMS())) {
+        logger->Info("Self-defense report suppressed: type=%d victim=%p",
+                     static_cast<int>(crimeType), static_cast<void*>(victim));
+        // Returning before vanilla's post-report SetWantedLevelNoDrop is
+        // important: suppressing only the crime queue would still award a star.
+        return;
+    }
+    ReportCrime(crimeType, victim, committedBy);
 }
 
 DECL_HOOK(bool, AddCrimeToQ, CWanted* wanted, eCrimeType crimeType,
@@ -533,6 +550,7 @@ ON_MOD_LOAD() {
     Events::weaponFireEvent += OnWeaponFire;
     Events::pedDamageResponseEvent += OnPedDamageResponse;
     HOOKSYM(AddCrimeToQ, GetMainLibrary(), "_ZN7CWanted11AddCrimeToQE10eCrimeTypeyRK7CVectorbb");
+    HOOKSYM(ReportCrime, GetMainLibrary(), "_ZN6CCrime11ReportCrimeE10eCrimeTypeP7CEntityP4CPed");
     Events::gameProcessEvent += []() {
         if (!cfg->GetBool("Enabled", true, "GENERAL")) return;
         const uint32_t now = CTimer::GetTimeMS();
