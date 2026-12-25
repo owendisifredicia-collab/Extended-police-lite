@@ -33,6 +33,8 @@ constexpr int kSelfDefenseSlots = 8;
 
 struct SelfDefenseRecord { int aggressorRef = -1; uint32_t expiresAt = 0; };
 SelfDefenseRecord g_selfDefenseRecords[kSelfDefenseSlots]{};
+bool g_pendingSelfDefenseWanted = false;
+uint32_t g_pendingSelfDefenseWantedAt = 0;
 
 int g_attackerRef = -1;
 int g_victimRef = -1;
@@ -293,26 +295,12 @@ bool IsRecentAggressorCrime(uptr crimeId, uint32_t now) {
         }
         CPed* aggressor = CPools::GetPed(record.aggressorRef);
         if (!IsAlive(aggressor)) { record.aggressorRef = -1; continue; }
-        // GTA's ped-crime ID key is the target entity address.
-        if (reinterpret_cast<uptr>(aggressor) == crimeId) return true;
+        // EventList passes the CPools ped reference as the crime ID key,
+        // not the raw CPed address. Compare the same pool reference that
+        // was recorded when the NPC damaged the player.
+        if (static_cast<uptr>(CPools::GetPedRef(aggressor)) == crimeId) return true;
     }
     return false;
-}
-
-DECL_HOOK(void, ReportCrime, eCrimeType crimeType, CEntity* victim,
-          CPed* committedBy) {
-    if (cfg->GetBool("Enabled", true, "GENERAL") &&
-        cfg->GetBool("SelfDefenseWantedProtection", true, "SELF_DEFENSE") &&
-        committedBy && committedBy->IsPlayer() && victim &&
-        IsSelfDefenseCrime(crimeType) &&
-        IsRecentAggressorCrime(reinterpret_cast<uptr>(victim), CTimer::GetTimeMS())) {
-        logger->Info("Self-defense report suppressed: type=%d victim=%p",
-                     static_cast<int>(crimeType), static_cast<void*>(victim));
-        // Returning before vanilla's post-report SetWantedLevelNoDrop is
-        // important: suppressing only the crime queue would still award a star.
-        return;
-    }
-    ReportCrime(crimeType, victim, committedBy);
 }
 
 DECL_HOOK(bool, AddCrimeToQ, CWanted* wanted, eCrimeType crimeType,
@@ -322,12 +310,32 @@ DECL_HOOK(bool, AddCrimeToQ, CWanted* wanted, eCrimeType crimeType,
         cfg->GetBool("SelfDefenseWantedProtection", true, "SELF_DEFENSE") &&
         IsSelfDefenseCrime(crimeType) &&
         IsRecentAggressorCrime(crimeId, CTimer::GetTimeMS())) {
-        logger->Info("Self-defense crime suppressed: type=%d target=%p",
-                     static_cast<int>(crimeType), reinterpret_cast<void*>(crimeId));
+        // Some assault events immediately call CPlayerPed::SetWantedLevelNoDrop
+        // after RegisterCrime_Immediately. The queue hook alone cannot stop
+        // that direct wanted-level assignment, so arm a one-shot, short-lived
+        // suppression for the matching follow-up call.
+        g_pendingSelfDefenseWanted = true;
+        g_pendingSelfDefenseWantedAt = CTimer::GetTimeMS();
+        logger->Info("Self-defense crime suppressed: type=%d crimeId=%u",
+                     static_cast<int>(crimeType), static_cast<unsigned>(crimeId));
         return true;
     }
     return AddCrimeToQ(wanted, crimeType, crimeId, position,
                        alreadyReported, policeDontReallyCare);
+}
+
+DECL_HOOK(void, PlayerSetWantedLevelNoDrop, CPlayerPed* player, int newLevel) {
+    const uint32_t now = CTimer::GetTimeMS();
+    if (g_pendingSelfDefenseWanted && player == FindPlayerPed(0) &&
+        static_cast<uint32_t>(now - g_pendingSelfDefenseWantedAt) <= 250) {
+        g_pendingSelfDefenseWanted = false;
+        logger->Info("Self-defense wanted level suppressed: requested=%d", newLevel);
+        return;
+    }
+    if (g_pendingSelfDefenseWanted &&
+        static_cast<uint32_t>(now - g_pendingSelfDefenseWantedAt) > 250)
+        g_pendingSelfDefenseWanted = false;
+    PlayerSetWantedLevelNoDrop(player, newLevel);
 }
 
 bool IsBlockingMission(eCarMission mission) {
@@ -550,7 +558,7 @@ ON_MOD_LOAD() {
     Events::weaponFireEvent += OnWeaponFire;
     Events::pedDamageResponseEvent += OnPedDamageResponse;
     HOOKSYM(AddCrimeToQ, GetMainLibrary(), "_ZN7CWanted11AddCrimeToQE10eCrimeTypeyRK7CVectorbb");
-    HOOKSYM(ReportCrime, GetMainLibrary(), "_ZN6CCrime11ReportCrimeE10eCrimeTypeP7CEntityP4CPed");
+    HOOKSYM(PlayerSetWantedLevelNoDrop, GetMainLibrary(), "_ZN10CPlayerPed20SetWantedLevelNoDropEi");
     Events::gameProcessEvent += []() {
         if (!cfg->GetBool("Enabled", true, "GENERAL")) return;
         const uint32_t now = CTimer::GetTimeMS();
